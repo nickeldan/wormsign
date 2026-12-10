@@ -25,9 +25,6 @@
                     # control never returns and nothing it exported survives.
                     # $DIRENV_IN_ENVRC is set only while direnv is sourcing this,
                     # so it is the signal to skip the handoff.
-                    export PLAYWRIGHT_BROWSERS_PATH="${pkgs.playwright-driver.browsers}"
-                    export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true
-
                     if [ -z "''${DIRENV_IN_ENVRC:-}" ]; then
                         exec zsh
                     fi

@@ -1,1 +1,1 @@
-Run all tests via `cargo test`.
+Run all tests (with all features enabled) via `cargo test`.

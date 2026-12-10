@@ -13,7 +13,8 @@ The dev environment is provided via Nix (`flake.nix`) + direnv (`.envrc`). `carg
 - Build: `cargo build`
 - Run (reads newline-delimited JSON commands from stdin): `cargo run`
 - Debug logging (optional): enable the `log` feature (`cargo run --features log`) and set `RUST_LOG=debug` to log each input line and serialized output. Off by default so the crate pulls in no logging dependency.
-- All tests: `cargo test`
+- Async protocol driver (optional): enable the `async` feature to compile `io::process_lines_async` (pulls in `futures`). Off by default so the crate pulls in no async runtime dependency; the async tests use `tokio` as a dev-dependency.
+- All tests: `cargo test --all-features` (several tests are gated behind the `log`/`async` features)
 - Single test: `cargo test <test_name>` (e.g. `cargo test transit_end_to_end`)
 - Tests in one module: `cargo test io::` or `cargo test state::`
 - Format: `./scripts/format.sh` (wraps `cargo +nightly fmt`)
@@ -34,6 +35,8 @@ Two layers, split across `src/state.rs` (domain logic) and `src/io.rs` (the JSON
 - It first loops consuming lines until it gets a valid `init` command, emitting an `Output::Error` for every malformed/non-init line before that (so init may follow earlier garbage). Only `init` can construct the `Manager`; a second `init` fails. If stdin ends before a valid init, it returns `None`, and `main` translates that into a non-zero process exit code (`Some` manager → success).
 - When the `log` feature is on, `process_lines` transparently wraps the input iterator and output callback to log each inbound line and serialized `Output` at `debug` level; the protocol behavior is identical with the feature off.
 - After init, each line is parsed into a `state::Command` and run through the manager; every command produces exactly one `Output` (`Ok` with the full `WorldState`, or `Error` with a message).
+- The per-line work is factored into two free functions shared by both drivers: `form_manager_from_init` (parse an `init` line into a `Manager`) and `handle_command_line` (parse and run one post-init command into an `Output`). `Output` also has a blanket `From<D: Display>` impl that turns any error into an `Output::Error`, so these helpers convert failures with `.into()`.
+- Under the `async` feature, `process_lines_async` mirrors `process_lines` exactly but is driven by a `Stream<Item = String>` input and an `AsyncFnMut(Output)` output callback. The input stream is pinned locally (`std::pin::pin!`) so it need not be `Unpin`. Keep the two drivers behaviorally identical — they share the helper functions above.
 
 ## Serialization conventions (must stay in sync with the external protocol)
 
