@@ -143,7 +143,7 @@ impl Manager {
                     let data = vessels
                         .get_mut(vessel_id.as_ref())
                         .expect("Cannot have load operation for nonexistent vessel");
-                    data.cargo.add_cargo(cargo.clone());
+                    data.add_cargo(cargo.clone());
                 }
                 LoadOperation::Unload { .. } => (),
                 LoadOperation::Swap {
@@ -154,7 +154,7 @@ impl Manager {
                     let data = vessels
                         .get_mut(vessel_id.as_ref())
                         .expect("Cannot have load operation for nonexistent vessel");
-                    data.cargo.add_cargo(loaded_cargo.clone());
+                    data.add_cargo(loaded_cargo.clone());
                     let mut unloaded_cargo = unloaded_cargo.clone();
                     unloaded_cargo.location = *new_unloaded_cargo_location;
                     cargo.add_cargo(unloaded_cargo);
@@ -244,7 +244,7 @@ impl Manager {
                         .vessels
                         .get_mut(&vessel_id)
                         .expect("Cannot have load operation for nonexistent vessel");
-                    data.cargo.add_cargo(cargo);
+                    data.add_cargo(cargo);
                 }
                 LoadOperation::Unload { .. } => (),
                 LoadOperation::Swap {
@@ -257,7 +257,7 @@ impl Manager {
                         .vessels
                         .get_mut(&vessel_id)
                         .expect("Cannot have load operation for nonexistent vessel");
-                    data.cargo.add_cargo(loaded_cargo);
+                    data.add_cargo(loaded_cargo);
                     unloaded_cargo.location = new_unloaded_cargo_location;
                     self.planned_state.cargo_manifest.add_cargo(unloaded_cargo);
                 }
@@ -379,6 +379,11 @@ impl Manager {
         };
         let cargo = data.cargo.remove(index);
 
+        let cargo = Cargo {
+            location,
+            destination: cargo.destination,
+            quantity: cargo.quantity,
+        };
         self.stage_load_operation(&vessel_id, location, LoadOperation::Unload { cargo });
         Ok(())
     }
@@ -419,6 +424,11 @@ impl Manager {
         };
 
         let unloaded_cargo = data.cargo.remove(unload_index);
+        let unloaded_cargo = Cargo {
+            location,
+            destination: unloaded_cargo.destination,
+            quantity: unloaded_cargo.quantity,
+        };
         let loaded_cargo = self.planned_state.cargo_manifest.remove(load_index);
         self.stage_load_operation(
             &vessel_id,
@@ -504,7 +514,7 @@ impl Manager {
                 let data = self
                     .planned_vessel_data_mut(vessel_id)
                     .expect("There cannot be a load operation for a nonexistent vessel");
-                data.cargo.add_cargo(cargo);
+                data.add_cargo(cargo);
             }
             LoadOperation::Swap {
                 loaded_cargo,
@@ -515,7 +525,7 @@ impl Manager {
                 let data = self
                     .planned_vessel_data_mut(vessel_id)
                     .expect("There cannot be a load operation for a nonexistent vessel");
-                data.cargo.add_cargo(unloaded_cargo);
+                data.add_cargo(unloaded_cargo);
             }
         }
     }
@@ -586,7 +596,7 @@ pub struct WorldState {
 pub struct VesselData {
     #[serde(flatten)]
     pub state: VesselState,
-    pub cargo: Vec<Cargo>,
+    pub cargo: Vec<VesselCargo>,
 }
 
 impl VesselData {
@@ -594,6 +604,31 @@ impl VesselData {
         Self {
             state: VesselState::Idle { location },
             cargo: Vec::new(),
+        }
+    }
+}
+
+impl AddCargo for VesselData {
+    fn add_cargo(&mut self, cargo: Cargo) {
+        match self
+            .cargo
+            .binary_search_by_key(&cargo.destination, |c| c.destination)
+        {
+            Ok(index) => {
+                let current_quantity = &mut self.cargo[index].quantity;
+                if let Some(new_quantity) = (*current_quantity).checked_add(cargo.quantity) {
+                    *current_quantity = new_quantity;
+                } else {
+                    panic!("Inventory overflow ({} + {})", *current_quantity, cargo.quantity);
+                }
+            }
+            Err(index) => self.cargo.insert(
+                index,
+                VesselCargo {
+                    destination: cargo.destination,
+                    quantity: cargo.quantity,
+                },
+            ),
         }
     }
 }
@@ -671,6 +706,12 @@ impl Cargo {
     pub fn sort_key(&self) -> (Location, Location) {
         (self.location, self.destination)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VesselCargo {
+    pub destination: Location,
+    pub quantity: Inventory,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -480,8 +480,7 @@ fn load() {
     assert!(manager.planned_state.cargo_manifest.is_empty());
     assert_eq!(
         manager.planned_state.vessels.get("v1").unwrap().cargo,
-        vec![Cargo {
-            location: 0,
+        vec![VesselCargo {
             destination: 1,
             quantity: 5
         }]
@@ -505,7 +504,13 @@ fn staged_load_is_visible_before_tick() {
     let world = manager.get_world_state();
 
     assert_eq!(world.cargo, Vec::new());
-    assert_eq!(world.vessels.get("v1").unwrap().cargo, vec![cargo]);
+    assert_eq!(
+        world.vessels.get("v1").unwrap().cargo,
+        vec![VesselCargo {
+            destination: cargo.destination,
+            quantity: cargo.quantity
+        }]
+    );
 }
 
 #[test]
@@ -549,8 +554,7 @@ fn staged_swap_is_visible_before_tick() {
     );
     assert_eq!(
         staged_world.vessels.get("v1").unwrap().cargo,
-        vec![Cargo {
-            location: 1,
+        vec![VesselCargo {
             destination: 0,
             quantity: 1
         }]
@@ -914,8 +918,7 @@ fn swap() {
     );
     assert_eq!(
         manager.planned_state.vessels.get("v1").unwrap().cargo,
-        vec![Cargo {
-            location: 1,
+        vec![VesselCargo {
             destination: 0,
             quantity: 1
         }]
