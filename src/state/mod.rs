@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::collections::{HashMap, HashSet};
 use std::mem::take;
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ pub type Inventory = u32;
 ///
 /// * `travel_times` is a square array with side length equal to the number of locations.
 /// * `dock_throughput`'s length is equal to the number of locations.
-/// * `planned_throughput[location].len()` is never more than `dock_throughput[location]`.
+/// * `planned_load_operations[location].len()` is never more than `dock_throughput[location]`.
 /// * `past_states` is never empty.
 /// * Vessels are never added or removed.
 /// * `vessel_ids` contains all vessel names referenced by other fields within the manager.
@@ -25,8 +25,7 @@ pub struct Manager {
     travel_times: Vec<Vec<Tick>>,
     dock_throughput: Vec<Inventory>,
     planned_state: State,
-    planned_throughput: HashMap<Location, HashSet<Arc<str>>>,
-    planned_load_operations: HashMap<Arc<str>, LoadOperation>,
+    planned_load_operations: HashMap<Location, Vec<(Arc<str>, LoadOperation)>>,
     past_states: Vec<State>,
     vessel_ids: HashSet<Arc<str>>,
 }
@@ -117,7 +116,6 @@ impl Manager {
             travel_times,
             dock_throughput,
             planned_state: planned_state.clone(),
-            planned_throughput: HashMap::new(),
             planned_load_operations: HashMap::new(),
             past_states: vec![planned_state],
             vessel_ids,
@@ -137,27 +135,29 @@ impl Manager {
             .collect();
         let mut cargo = self.planned_state.cargo_manifest.clone();
 
-        for (vessel_id, operation) in &self.planned_load_operations {
-            match operation {
-                LoadOperation::Load { cargo } => {
-                    let data = vessels
-                        .get_mut(vessel_id.as_ref())
-                        .expect("Cannot have load operation for nonexistent vessel");
-                    data.add_cargo(cargo.clone());
-                }
-                LoadOperation::Unload { .. } => (),
-                LoadOperation::Swap {
-                    new_unloaded_cargo_location,
-                    loaded_cargo,
-                    unloaded_cargo,
-                } => {
-                    let data = vessels
-                        .get_mut(vessel_id.as_ref())
-                        .expect("Cannot have load operation for nonexistent vessel");
-                    data.add_cargo(loaded_cargo.clone());
-                    let mut unloaded_cargo = unloaded_cargo.clone();
-                    unloaded_cargo.location = *new_unloaded_cargo_location;
-                    cargo.add_cargo(unloaded_cargo);
+        for operations in self.planned_load_operations.values() {
+            for (vessel_id, operation) in operations {
+                match operation {
+                    LoadOperation::Load { cargo } => {
+                        let data = vessels
+                            .get_mut(vessel_id.as_ref())
+                            .expect("Cannot have load operation for nonexistent vessel");
+                        data.add_cargo(cargo.clone());
+                    }
+                    LoadOperation::Unload { .. } => (),
+                    LoadOperation::Swap {
+                        new_unloaded_cargo_location,
+                        loaded_cargo,
+                        unloaded_cargo,
+                    } => {
+                        let data = vessels
+                            .get_mut(vessel_id.as_ref())
+                            .expect("Cannot have load operation for nonexistent vessel");
+                        data.add_cargo(loaded_cargo.clone());
+                        let mut unloaded_cargo = unloaded_cargo.clone();
+                        unloaded_cargo.location = *new_unloaded_cargo_location;
+                        cargo.add_cargo(unloaded_cargo);
+                    }
                 }
             }
         }
@@ -236,34 +236,35 @@ impl Manager {
             }
         }
 
-        for (vessel_id, operation) in take(&mut self.planned_load_operations) {
-            match operation {
-                LoadOperation::Load { cargo } => {
-                    let data = self
-                        .planned_state
-                        .vessels
-                        .get_mut(&vessel_id)
-                        .expect("Cannot have load operation for nonexistent vessel");
-                    data.add_cargo(cargo);
-                }
-                LoadOperation::Unload { .. } => (),
-                LoadOperation::Swap {
-                    new_unloaded_cargo_location,
-                    loaded_cargo,
-                    mut unloaded_cargo,
-                } => {
-                    let data = self
-                        .planned_state
-                        .vessels
-                        .get_mut(&vessel_id)
-                        .expect("Cannot have load operation for nonexistent vessel");
-                    data.add_cargo(loaded_cargo);
-                    unloaded_cargo.location = new_unloaded_cargo_location;
-                    self.planned_state.cargo_manifest.add_cargo(unloaded_cargo);
+        for operations in take(&mut self.planned_load_operations).into_values() {
+            for (vessel_id, operation) in operations {
+                match operation {
+                    LoadOperation::Load { cargo } => {
+                        let data = self
+                            .planned_state
+                            .vessels
+                            .get_mut(&vessel_id)
+                            .expect("Cannot have load operation for nonexistent vessel");
+                        data.add_cargo(cargo);
+                    }
+                    LoadOperation::Unload { .. } => (),
+                    LoadOperation::Swap {
+                        new_unloaded_cargo_location,
+                        loaded_cargo,
+                        mut unloaded_cargo,
+                    } => {
+                        let data = self
+                            .planned_state
+                            .vessels
+                            .get_mut(&vessel_id)
+                            .expect("Cannot have load operation for nonexistent vessel");
+                        data.add_cargo(loaded_cargo);
+                        unloaded_cargo.location = new_unloaded_cargo_location;
+                        self.planned_state.cargo_manifest.add_cargo(unloaded_cargo);
+                    }
                 }
             }
         }
-        self.planned_throughput.clear();
 
         for cargo in cargo_manifest {
             self.planned_state.cargo_manifest.add_cargo(cargo);
@@ -331,12 +332,12 @@ impl Manager {
         let data = self.planned_vessel_data_mut(&vessel_id).unwrap();
         data.state = VesselState::Idle { location };
 
-        if let Some(operation) = self.planned_load_operations.remove(vessel_id.as_str()) {
-            self.undo_load_operation(&vessel_id, operation);
-        }
-        for records in self.planned_throughput.values_mut() {
-            if records.remove(vessel_id.as_str()) {
-                break;
+        if let Some(operations) = self.planned_load_operations.get_mut(&location) {
+            let operations_to_remove: Vec<_> = operations
+                .extract_if(.., |value| value.0.as_ref() == vessel_id.as_str())
+                .collect();
+            for (_, operation) in operations_to_remove {
+                self.undo_load_operation(&vessel_id, operation);
             }
         }
 
@@ -345,14 +346,13 @@ impl Manager {
 
     fn process_load(&mut self, vessel_id: String, destination: Location) -> Result<(), CommandError> {
         let location = self.get_vessel_location_for_load_operation(&vessel_id)?;
-        let reservation = self.get_throughput_reservation(&vessel_id, location)?;
+        self.check_throughput(location)?;
 
         let Ok(index) = self
             .planned_state
             .cargo_manifest
             .binary_search_by_key(&(location, destination), Cargo::sort_key)
         else {
-            self.cancel_throughput_reservation(reservation);
             return Err(CommandError::NoCargoAtLocation {
                 location,
                 destination,
@@ -366,12 +366,11 @@ impl Manager {
 
     fn process_unload(&mut self, vessel_id: String) -> Result<(), CommandError> {
         let location = self.get_vessel_location_for_load_operation(&vessel_id)?;
-        let reservation = self.get_throughput_reservation(&vessel_id, location)?;
+        self.check_throughput(location)?;
 
         // The success of `get_vessel_location_for_load_operation` guarantees success here.
         let data = self.planned_vessel_data_mut(&vessel_id).unwrap();
         let Some(index) = data.cargo.iter().position(|c| c.destination == location) else {
-            self.cancel_throughput_reservation(reservation);
             return Err(CommandError::NoCargoOnVessel {
                 vessel_id,
                 destination: location,
@@ -395,14 +394,13 @@ impl Manager {
         unload_destination: Location,
     ) -> Result<(), CommandError> {
         let location = self.get_vessel_location_for_load_operation(&vessel_id)?;
-        let reservation = self.get_throughput_reservation(&vessel_id, location)?;
+        self.check_throughput(location)?;
 
         let Ok(load_index) = self
             .planned_state
             .cargo_manifest
             .binary_search_by_key(&(location, load_destination), Cargo::sort_key)
         else {
-            self.cancel_throughput_reservation(reservation);
             return Err(CommandError::NoCargoAtLocation {
                 location,
                 destination: load_destination,
@@ -416,7 +414,6 @@ impl Manager {
             .iter()
             .position(|c| c.destination == unload_destination)
         else {
-            self.cancel_throughput_reservation(reservation);
             return Err(CommandError::NoCargoOnVessel {
                 vessel_id,
                 destination: unload_destination,
@@ -451,56 +448,25 @@ impl Manager {
         }
     }
 
-    fn get_throughput_reservation<'a>(
-        &mut self,
-        vessel_id: &'a str,
-        location: Location,
-    ) -> Result<ThroughputReservation<'a>, CommandError> {
-        let vessel_id_arc = self.lookup_vessel_id(vessel_id);
-        let mut throughput_records = match self.planned_throughput.entry(location) {
-            Entry::Occupied(entry) => entry,
-            Entry::Vacant(entry) => entry.insert_entry(HashSet::default()),
-        };
-        let throughput_records = throughput_records.get_mut();
+    fn check_throughput(&self, location: Location) -> Result<(), CommandError> {
         let capacity = self.dock_throughput[location];
-
-        let did_insert_record = if Inventory::try_from(throughput_records.len())
-            .expect("Number of planned throughput entries must not overflow")
-            == capacity
+        if let Some(operations) = self.planned_load_operations.get(&location)
+            && Inventory::try_from(operations.len())
+                .expect("Number of planned throughput entries must not overflow")
+                == capacity
         {
-            if !throughput_records.contains(vessel_id) {
-                return Err(CommandError::ThroughputExceeded { location, capacity });
-            }
-            false
+            Err(CommandError::ThroughputExceeded { location, capacity })
         } else {
-            throughput_records.insert(vessel_id_arc)
-        };
-
-        Ok(ThroughputReservation {
-            vessel_id,
-            location,
-            did_insert_record,
-        })
-    }
-
-    fn cancel_throughput_reservation(&mut self, reservation: ThroughputReservation) {
-        if !reservation.did_insert_record {
-            return;
+            Ok(())
         }
-        let throughput_records = self
-            .planned_throughput
-            .get_mut(&reservation.location)
-            .expect("Cannot cancel throughput for invalid location");
-        throughput_records.remove(reservation.vessel_id);
     }
 
     fn stage_load_operation(&mut self, vessel_id: &str, location: Location, operation: LoadOperation) {
-        if let Some(previous_operation) = self
-            .planned_load_operations
-            .insert(self.lookup_vessel_id(vessel_id), operation)
-        {
-            self.undo_load_operation(vessel_id, previous_operation);
-        }
+        let vessel_id_arc = self.lookup_vessel_id(vessel_id);
+        self.planned_load_operations
+            .entry(location)
+            .or_default()
+            .push((vessel_id_arc, operation));
         // This is to cover the case that we staged an undock but then decided on a load operation.
         self.planned_vessel_data_mut(vessel_id)
             .expect("There cannot be a load operation for a nonexistent vessel")
@@ -577,12 +543,6 @@ enum LoadOperation {
         loaded_cargo: Cargo,
         unloaded_cargo: Cargo,
     },
-}
-
-struct ThroughputReservation<'a> {
-    vessel_id: &'a str,
-    location: Location,
-    did_insert_record: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -763,7 +723,7 @@ pub enum CommandError {
     VesselNotDocked(String),
     #[error("location {0} is invalid")]
     InvalidLocation(Location),
-    #[error("operation exceeds dock throughput of {capacity} at location {location}")]
+    #[error("transfer of {} operations exceeds dock throughput of {capacity} at location {location}", capacity + 1)]
     ThroughputExceeded { location: Location, capacity: Inventory },
     #[error("no cargo at location {location} bound for location {destination}")]
     NoCargoAtLocation {

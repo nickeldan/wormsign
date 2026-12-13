@@ -642,17 +642,17 @@ fn cannot_load_if_no_cargo() {
 fn cannot_load_cargo_twice() {
     let mut manager = setup_manager();
 
-    manager.do_dock("v1");
+    manager.do_dock("v2");
     let cargo_manifest = Some(vec![Cargo {
-        location: 0,
+        location: 2,
         destination: 1,
         quantity: 1,
     }]);
     manager.do_tick(cargo_manifest);
 
-    manager.do_load("v1", 1);
+    manager.do_load("v2", 1);
     let result = manager.process_command(Command::Load {
-        vessel_id: "v1".to_string(),
+        vessel_id: "v2".to_string(),
         destination: 1,
     });
     assert!(matches!(result, Err(CommandError::NoCargoAtLocation { .. })));
@@ -789,41 +789,29 @@ fn load_operations_cannot_exceed_throughput() {
 }
 
 #[test]
-fn uncommitted_load_operations_replace_each_other() {
+fn can_perform_multiple_load_operations_with_different_destinations() {
     let mut manager = setup_manager();
 
-    manager.do_dock("v1");
+    manager.do_dock("v2");
     let cargo_manifest = Some(vec![
         Cargo {
-            location: 0,
-            destination: 1,
+            location: 2,
+            destination: 0,
             quantity: 1,
         },
         Cargo {
-            location: 1,
-            destination: 0,
+            location: 2,
+            destination: 1,
             quantity: 1,
         },
     ]);
     manager.do_tick(cargo_manifest);
-    manager.do_load("v1", 1);
-    manager.do_tick(None);
-    manager.do_undock("v1");
-    manager.do_tick(None);
-    manager.do_set_destination("v1", 1);
-    for _ in 0..4 {
-        manager.do_tick(None);
-    }
-    manager.do_dock("v1");
+
+    manager.do_load("v2", 0);
+    manager.do_load("v2", 1);
     manager.do_tick(None);
 
-    manager.do_load("v1", 0);
-    manager.do_unload("v1");
-    manager.do_tick(None);
-
-    let cargo = &manager.planned_state.vessels.get("v1").unwrap().cargo;
-    assert!(cargo.is_empty());
-    assert!(!manager.planned_state.cargo_manifest.is_empty());
+    assert_eq!(manager.planned_state.vessels.get("v2").unwrap().cargo.len(), 2);
 }
 
 #[test]

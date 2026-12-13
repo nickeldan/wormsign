@@ -45,8 +45,7 @@ pub struct Manager {
     travel_times: Vec<Vec<Tick>>,
     dock_throughput: Vec<Inventory>,
     planned_state: State,
-    planned_throughput: HashMap<Location, HashSet<Arc<str>>>,
-    planned_load_operations: HashMap<Arc<str>, LoadOperation>,
+    planned_load_operations: HashMap<Location, Vec<(Arc<str>, LoadOperation)>>,
     past_states: Vec<State>,
     vessel_ids: HashSet<Arc<str>>,
 }
@@ -60,14 +59,14 @@ The manager maintains these invariants (which justify the use of methods like `u
 
 * `travel_times` is a square array with side length equal to the number of locations.
 * `dock_throughput`'s length is equal to the number of locations.
-* `planned_throughput[location].len()` is never more than `dock_throughput[location]`.
+* `planned_load_operations[location].len()` is never more than `dock_throughput[location]`.
 * `past_states` is never empty.
 * Vessels are never added or removed.
 * `vessel_ids` contains all vessel names referenced by other fields within the manager.
 
 ### Load operations
 
-The tricky thing about load operations is that we need to be able to undo them if they're replaced by another command before a tick is issued.  A tentative load operation is stored as
+The tricky thing about load operations is that we need to be able to undo them if they're replaced by a conflicting command (e.g., undock) before a tick is issued.  A tentative load operation is stored as
 
 ```rs
 enum LoadOperation {
@@ -86,8 +85,6 @@ enum LoadOperation {
 ```
 
 When a command is issued to move cargo (either from a ship, a dock, or both), the cargo is removed and placed in a `LoadOperation` and stored in `manager.planned_load_operations`.  It's not moved to its destination until the next tick.  If we have to undo an operation, we simply remove the `LoadOperation` from `planned_load_operations` and place the cargo back where it was.
-
-Throughput is tracked via `manager.planned_throughput`.  It stores, for each location, the set of vessels which have load operations scheduled for the next tick. Thus it is easy to track when a new load operation is going to exceed the throughput (we compute `manager.planned_throughput[location].len()`).
 
 ## Line processing 
 
@@ -131,8 +128,14 @@ When I need to add two `Inventory` values (which, remember, are just `u32`s) the
 
 There are several issues which the spec leaves as implementation decisions.  These are resolved by two decisions I made.
 
-First, whenever one unstaged command is followed by another which would conflict, the first command is completely overwritten.  So, if an undock command is issued to a docked vessel and then a load command is issued, when the next tick occurs the vessel will still be docked with the cargo on board.
+First, whenever one unstaged command is followed by another which would conflict (load operations do not conflict with each other), the first command is completely overwritten.  So, if an undock command is issued to a docked vessel and then a load command is issued, when the next tick occurs the vessel will still be docked with the cargo on board.
 
 There are two exceptions to this rule.  If two unload commands are issued in a row, then the second one will fail.  The same will happen for two load commands with the same destination.  The reasoning stems from how I stage [load operations](#load-operations).  When a load command is issued, for example, the cargo is moved from the manifest to `planned_load_operations`.  When the command is repeated, the code searches the manifest and finds no cargo.
 
 The second rule is simply that dock and undock commands are idempotent within a single tick.  That is, a dock command will succeed even if the vessel has already been staged to dock.
+
+# Contributing
+
+To contribute, first run [scripts/setup_git_hooks.sh](scripts/setup_git_hooks.sh).  This establishes a pre-commit hook which performs various checks (e.g., clippy, machete) before allowing a commit.
+
+Testing is simply `cargo test`.
