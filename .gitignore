@@ -1,2 +1,6 @@
 .env
 /target
+
+/*.md
+!/AGENTS.md
+!/README.md
