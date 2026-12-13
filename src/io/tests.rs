@@ -45,6 +45,14 @@ fn init_command() -> String {
     .to_string()
 }
 
+fn get_state_at_command(tick: Tick) -> String {
+    json!({
+        "command": "get_state_at",
+        "parameters": {"tick": tick}
+    })
+    .to_string()
+}
+
 fn set_destination_command(id: &str, destination: Location) -> String {
     json!({
         "command": "set_destination",
@@ -253,4 +261,23 @@ fn init_received_after_initial_invalid_input() {
     process_lines(input.into_iter(), output.receive_output()).expect("Manager should be returned");
     assert_eq!(output.received_errors.len(), 1);
     assert_eq!(output.received_states.len(), 1);
+}
+
+#[test]
+fn retrieve_past_state() {
+    setup_logging();
+
+    let input = [
+        init_command(),
+        set_destination_command("v1", 1),
+        tick_command(),
+        get_state_at_command(0),
+    ];
+
+    let mut output = TestOutput::default();
+    process_lines(input.into_iter(), output.receive_output()).expect("Manager should be returned");
+    assert!(output.received_errors.is_empty());
+
+    let state = output.received_states.last().unwrap();
+    assert_eq!(state.tick, 0);
 }

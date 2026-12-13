@@ -169,6 +169,25 @@ impl Manager {
         }
     }
 
+    pub fn get_world_state_at(&self, tick: Tick) -> Result<WorldState, CommandError> {
+        let Some(state) = self.past_states.get(tick) else {
+            return Err(CommandError::InvalidTick {
+                tick,
+                current_tick: self.current_tick(),
+            });
+        };
+        let vessels: HashMap<_, _> = state
+            .vessels
+            .iter()
+            .map(|(vessel_id, data)| (vessel_id.to_string(), data.clone()))
+            .collect();
+        Ok(WorldState {
+            tick,
+            vessels,
+            cargo: state.cargo_manifest.clone(),
+        })
+    }
+
     pub fn current_tick(&self) -> Tick {
         self.past_states
             .len()
@@ -180,6 +199,7 @@ impl Manager {
         match command {
             Command::Tick { cargo_manifest } => self.process_tick(cargo_manifest),
             Command::GetState {} => Ok(()),
+            Command::GetStateAt { tick: _ } => Ok(()),
             Command::SetDestination {
                 vessel_id,
                 destination,
@@ -663,6 +683,9 @@ pub enum Command {
     // We're not using unit variants since the spec requires that even commands without arguments be
     // serialized as an empty hash map.
     GetState {},
+    GetStateAt {
+        tick: Tick,
+    },
     SetDestination {
         vessel_id: String,
         destination: Location,
@@ -711,6 +734,8 @@ pub enum CommandError {
         vessel_id: String,
         destination: Location,
     },
+    #[error("tick {tick} is in the future (current tick: {current_tick})")]
+    InvalidTick { tick: Tick, current_tick: Tick },
 }
 
 trait AddCargo {

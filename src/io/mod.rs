@@ -14,6 +14,7 @@ use crate::state::{Cargo, Command, Inventory, Location, Manager, Tick, WorldStat
 #[cfg(test)]
 mod tests;
 
+// We're not using a simple `Result` here because we want to control how it's serialized.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", content = "payload", rename_all = "lowercase")]
 pub enum Output {
@@ -163,6 +164,12 @@ fn handle_command_line(manager: &mut Manager, line: &str) -> Output {
         Ok(command) => command,
         Err(e) => return e.into(),
     };
+    if let Command::GetStateAt { tick } = command {
+        return match manager.get_world_state_at(tick) {
+            Ok(state) => Output::Ok(state),
+            Err(e) => e.into(),
+        };
+    }
     match manager.process_command(command) {
         Ok(()) => Output::Ok(manager.get_world_state()),
         Err(e) => e.into(),

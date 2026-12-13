@@ -34,6 +34,8 @@ The polymorphic nature of `Manager::new` is not just for fanciness' sake.  By be
 
 `Manager::process_command` takes a command and returns a `Result<(), CommandError>`.  `CommandError` is built using `thiserror` and has variants like `VesselNotFound(String)` and `InvalidLocation(Location)`.  I chose a structured error type over something like `anyhow::Error` or `InitializationError` to allow for programmatic failure diagnose when, say, batch processing commands.
 
+Since `get_state` and `get_state_at` commands don't affect the manager's state, `process_command` performs a no-op for them.  The appropriate state is retrieved by `process_lines` (see [Line processing](#line-processing)).
+
 ### Invariants
 
 `Manager` looks like

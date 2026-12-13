@@ -283,6 +283,42 @@ fn get_state_is_no_op() {
 }
 
 #[test]
+fn get_state_at_is_no_op() {
+    let mut manager = setup_manager();
+    let before_state = manager.get_world_state();
+    manager
+        .process_command(Command::GetStateAt { tick: 0 })
+        .expect("GetState should succeed");
+    assert_eq!(manager.get_world_state(), before_state);
+}
+
+#[test]
+fn retrieve_past_state() {
+    let mut manager = setup_manager();
+    manager.do_set_destination("v1", 1);
+    manager.do_tick(None);
+    let state = manager
+        .get_world_state_at(0)
+        .expect("get_world_state_at should succeed");
+    assert_eq!(state.tick, 0);
+    let vessel_state = &state.vessels.get("v1").expect("Vessel should be in state").state;
+    assert!(matches!(*vessel_state, VesselState::Idle { location: 0 }));
+}
+
+#[test]
+fn cannot_retrieve_future_state() {
+    let manager = setup_manager();
+    let result = manager.get_world_state_at(1);
+    assert!(matches!(
+        result,
+        Err(CommandError::InvalidTick {
+            tick: 1,
+            current_tick: 0
+        })
+    ));
+}
+
+#[test]
 fn dock() {
     let mut manager = setup_manager();
     manager.do_dock("v1");
