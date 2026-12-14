@@ -239,12 +239,7 @@ impl Manager {
             for (vessel_id, operation) in operations {
                 match operation {
                     LoadOperation::Load { cargo } => {
-                        let data = self
-                            .planned_state
-                            .vessels
-                            .get_mut(&vessel_id)
-                            .expect("Cannot have load operation for nonexistent vessel");
-                        data.add_cargo(cargo);
+                        self.planned_vessel_data_mut(&vessel_id).add_cargo(cargo);
                     }
                     LoadOperation::Unload { .. } => (),
                     LoadOperation::Swap {
@@ -252,12 +247,7 @@ impl Manager {
                         loaded_cargo,
                         mut unloaded_cargo,
                     } => {
-                        let data = self
-                            .planned_state
-                            .vessels
-                            .get_mut(&vessel_id)
-                            .expect("Cannot have load operation for nonexistent vessel");
-                        data.add_cargo(loaded_cargo);
+                        self.planned_vessel_data_mut(&vessel_id).add_cargo(loaded_cargo);
                         unloaded_cargo.location = new_unloaded_cargo_location;
                         self.planned_state.cargo_manifest.add_cargo(unloaded_cargo);
                     }
@@ -281,13 +271,12 @@ impl Manager {
         let current_tick = self.current_tick();
 
         let VesselData {
-            cargo,
             state: VesselState::Idle { location },
-        } = self.vessel_data(&vessel_id)?
+            ..
+        } = *self.committed_vessel_data(&vessel_id)?
         else {
             return Err(CommandError::VesselNotIdle(vessel_id));
         };
-        let location = *location;
 
         let Some(travel_time) = self.travel_times[location].get(destination) else {
             return Err(CommandError::InvalidLocation(destination));
@@ -302,34 +291,24 @@ impl Manager {
         } else {
             VesselState::Idle { location }
         };
-        let data = VesselData {
-            cargo: cargo.clone(),
-            state,
-        };
-        self.planned_state
-            .vessels
-            .insert(self.lookup_vessel_id(&vessel_id), data);
+        self.planned_vessel_data_mut(&vessel_id).state = state;
 
         Ok(())
     }
 
     fn process_dock(&mut self, vessel_id: String) -> Result<(), CommandError> {
-        let Some(location) = self.vessel_data(&vessel_id)?.state.location() else {
+        let Some(location) = self.committed_vessel_data(&vessel_id)?.state.location() else {
             return Err(CommandError::VesselInTransit(vessel_id));
         };
-        // The success of `vessel_data` guarantees success here.
-        let data = self.planned_vessel_data_mut(&vessel_id).unwrap();
-        data.state = VesselState::Docked { location };
+        self.planned_vessel_data_mut(&vessel_id).state = VesselState::Docked { location };
         Ok(())
     }
 
     fn process_undock(&mut self, vessel_id: String) -> Result<(), CommandError> {
-        let Some(location) = self.vessel_data(&vessel_id)?.state.location() else {
+        let Some(location) = self.committed_vessel_data(&vessel_id)?.state.location() else {
             return Err(CommandError::VesselInTransit(vessel_id));
         };
-        // The success of `vessel_data` guarantees success here.
-        let data = self.planned_vessel_data_mut(&vessel_id).unwrap();
-        data.state = VesselState::Idle { location };
+        self.planned_vessel_data_mut(&vessel_id).state = VesselState::Idle { location };
 
         if let Some(operations) = self.planned_load_operations.get_mut(&location) {
             let operations_to_remove: Vec<_> = operations
@@ -344,7 +323,7 @@ impl Manager {
     }
 
     fn process_load(&mut self, vessel_id: String, destination: Location) -> Result<(), CommandError> {
-        let location = self.get_vessel_location_for_load_operation(&vessel_id)?;
+        let location = self.get_docked_location(&vessel_id)?;
         self.check_throughput(location)?;
 
         let Ok(index) = self
@@ -358,17 +337,15 @@ impl Manager {
             });
         };
         let cargo = self.planned_state.cargo_manifest.remove(index);
-
         self.stage_load_operation(&vessel_id, location, LoadOperation::Load { cargo });
         Ok(())
     }
 
     fn process_unload(&mut self, vessel_id: String) -> Result<(), CommandError> {
-        let location = self.get_vessel_location_for_load_operation(&vessel_id)?;
+        let location = self.get_docked_location(&vessel_id)?;
         self.check_throughput(location)?;
 
-        // The success of `get_vessel_location_for_load_operation` guarantees success here.
-        let data = self.planned_vessel_data_mut(&vessel_id).unwrap();
+        let data = self.planned_vessel_data_mut(&vessel_id);
         let Some(index) = data.cargo.iter().position(|c| c.destination == location) else {
             return Err(CommandError::NoCargoOnVessel {
                 vessel_id,
@@ -376,7 +353,6 @@ impl Manager {
             });
         };
         let cargo = data.cargo.remove(index);
-
         let cargo = Cargo {
             location,
             destination: cargo.destination,
@@ -392,7 +368,7 @@ impl Manager {
         load_destination: Location,
         unload_destination: Location,
     ) -> Result<(), CommandError> {
-        let location = self.get_vessel_location_for_load_operation(&vessel_id)?;
+        let location = self.get_docked_location(&vessel_id)?;
         self.check_throughput(location)?;
 
         let Ok(load_index) = self
@@ -406,8 +382,7 @@ impl Manager {
             });
         };
 
-        // The success of `get_vessel_location_for_load_operation` guarantees success here.
-        let data = self.planned_vessel_data_mut(&vessel_id).unwrap();
+        let data = self.planned_vessel_data_mut(&vessel_id);
         let Some(unload_index) = data
             .cargo
             .iter()
@@ -438,8 +413,8 @@ impl Manager {
         Ok(())
     }
 
-    fn get_vessel_location_for_load_operation(&self, vessel_id: &str) -> Result<Location, CommandError> {
-        let data = self.vessel_data(vessel_id)?;
+    fn get_docked_location(&self, vessel_id: &str) -> Result<Location, CommandError> {
+        let data = self.committed_vessel_data(vessel_id)?;
         if let VesselState::Docked { location } = data.state {
             Ok(location)
         } else {
@@ -451,7 +426,7 @@ impl Manager {
         let capacity = self.dock_throughput[location];
         if let Some(operations) = self.planned_load_operations.get(&location)
             && Inventory::try_from(operations.len())
-                .expect("Number of planned throughput entries must not overflow")
+                .expect("Number of planned load operations must not overflow")
                 == capacity
         {
             Err(CommandError::ThroughputExceeded { location, capacity })
@@ -467,19 +442,14 @@ impl Manager {
             .or_default()
             .push((vessel_id_arc, operation));
         // This is to cover the case that we staged an undock but then decided on a load operation.
-        self.planned_vessel_data_mut(vessel_id)
-            .expect("There cannot be a load operation for a nonexistent vessel")
-            .state = VesselState::Docked { location };
+        self.planned_vessel_data_mut(vessel_id).state = VesselState::Docked { location };
     }
 
     fn undo_load_operation(&mut self, vessel_id: &str, operation: LoadOperation) {
         match operation {
             LoadOperation::Load { cargo } => self.planned_state.cargo_manifest.add_cargo(cargo),
             LoadOperation::Unload { cargo } => {
-                let data = self
-                    .planned_vessel_data_mut(vessel_id)
-                    .expect("There cannot be a load operation for a nonexistent vessel");
-                data.add_cargo(cargo);
+                self.planned_vessel_data_mut(vessel_id).add_cargo(cargo);
             }
             LoadOperation::Swap {
                 loaded_cargo,
@@ -487,15 +457,12 @@ impl Manager {
                 ..
             } => {
                 self.planned_state.cargo_manifest.add_cargo(loaded_cargo);
-                let data = self
-                    .planned_vessel_data_mut(vessel_id)
-                    .expect("There cannot be a load operation for a nonexistent vessel");
-                data.add_cargo(unloaded_cargo);
+                self.planned_vessel_data_mut(vessel_id).add_cargo(unloaded_cargo);
             }
         }
     }
 
-    fn vessel_data(&self, vessel_id: &str) -> Result<&VesselData, CommandError> {
+    fn committed_vessel_data(&self, vessel_id: &str) -> Result<&VesselData, CommandError> {
         match self
             .past_states
             .last()
@@ -508,13 +475,15 @@ impl Manager {
         }
     }
 
-    fn planned_vessel_data_mut(&mut self, vessel_id: &str) -> Result<&mut VesselData, CommandError> {
-        match self.planned_state.vessels.get_mut(vessel_id) {
-            Some(state) => Ok(state),
-            None => Err(CommandError::VesselNotFound(vessel_id.to_string())),
-        }
+    // This method is only called after we've confirmed that the vessel exists.
+    fn planned_vessel_data_mut(&mut self, vessel_id: &str) -> &mut VesselData {
+        self.planned_state
+            .vessels
+            .get_mut(vessel_id)
+            .expect("Cannot get state of nonexistent vessel")
     }
 
+    // This method is only called after we've confirmed that the vessel exists.
     fn lookup_vessel_id(&self, vessel_id: &str) -> Arc<str> {
         self.vessel_ids
             .get(vessel_id)
