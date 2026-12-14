@@ -70,10 +70,9 @@ impl Manager {
             }
             for (to_location, location) in times_to_destination.iter().enumerate() {
                 if to_location != from_location && *location == 0 {
-                    return Err(format!(
-                        "Travel time from {from_location} to {to_location} must be not be 0"
-                    )
-                    .into());
+                    return Err(
+                        format!("Travel time from {from_location} to {to_location} must not be 0").into(),
+                    );
                 }
             }
         }
@@ -192,7 +191,7 @@ impl Manager {
         self.past_states
             .len()
             .checked_sub(1)
-            .expect("There must always be a commited state")
+            .expect("There must always be a committed state")
     }
 
     pub fn process_command(&mut self, command: Command) -> Result<(), CommandError> {
