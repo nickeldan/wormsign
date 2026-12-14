@@ -52,13 +52,14 @@ impl From<Init> for &'static str {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct InitCommand {
+    #[allow(dead_code)]
     command: Init,
     parameters: InitParameters,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct InitParameters {
     travel_times: Vec<Vec<Tick>>,
     vessels: Vec<InitVesselState>,
@@ -66,7 +67,7 @@ struct InitParameters {
     cargo_manifest: Option<Vec<Cargo>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct InitVesselState {
     id: String,
     location: Location,
