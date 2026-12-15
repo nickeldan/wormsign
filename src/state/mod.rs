@@ -311,6 +311,8 @@ impl Manager {
         self.planned_vessel_data_mut(&vessel_id).state = VesselState::Idle { location };
 
         if let Some(operations) = self.planned_load_operations.get_mut(&location) {
+            // I need to collect these first before iterating because both iteration and undoing borrow `self`
+            // as mutable.
             let operations_to_remove: Vec<_> = operations
                 .extract_if(.., |value| value.0.as_ref() == vessel_id.as_str())
                 .collect();
@@ -520,6 +522,26 @@ pub struct WorldState {
     pub cargo: Vec<Cargo>,
 }
 
+trait AddCargo {
+    fn add_cargo(&mut self, cargo: Cargo);
+}
+
+impl AddCargo for Vec<Cargo> {
+    fn add_cargo(&mut self, cargo: Cargo) {
+        match self.binary_search_by_key(&cargo.sort_key(), Cargo::sort_key) {
+            Ok(index) => {
+                let current_quantity = &mut self[index].quantity;
+                if let Some(new_quantity) = (*current_quantity).checked_add(cargo.quantity) {
+                    *current_quantity = new_quantity;
+                } else {
+                    panic!("Inventory overflow ({} + {})", *current_quantity, cargo.quantity);
+                }
+            }
+            Err(index) => self.insert(index, cargo),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VesselData {
     #[serde(flatten)]
@@ -631,7 +653,7 @@ pub struct Cargo {
 }
 
 impl Cargo {
-    pub fn sort_key(&self) -> (Location, Location) {
+    fn sort_key(&self) -> (Location, Location) {
         (self.location, self.destination)
     }
 }
@@ -705,26 +727,6 @@ pub enum CommandError {
     },
     #[error("tick {tick} is in the future (current tick: {current_tick})")]
     InvalidTick { tick: Tick, current_tick: Tick },
-}
-
-trait AddCargo {
-    fn add_cargo(&mut self, cargo: Cargo);
-}
-
-impl AddCargo for Vec<Cargo> {
-    fn add_cargo(&mut self, cargo: Cargo) {
-        match self.binary_search_by_key(&cargo.sort_key(), Cargo::sort_key) {
-            Ok(index) => {
-                let current_quantity = &mut self[index].quantity;
-                if let Some(new_quantity) = (*current_quantity).checked_add(cargo.quantity) {
-                    *current_quantity = new_quantity;
-                } else {
-                    panic!("Inventory overflow ({} + {})", *current_quantity, cargo.quantity);
-                }
-            }
-            Err(index) => self.insert(index, cargo),
-        }
-    }
 }
 
 fn validate_and_normalize_cargo_manifest(

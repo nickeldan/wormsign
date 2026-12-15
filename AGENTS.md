@@ -13,7 +13,7 @@ The dev environment is provided via Nix (`flake.nix`) + direnv (`.envrc`). `carg
 - Build: `cargo build`
 - Run (reads newline-delimited JSON commands from stdin): `cargo run`
 - Debug logging (optional): enable the `log` feature (`cargo run --features log`) and set `RUST_LOG=debug` to log each input line and serialized output. Off by default so the crate pulls in no logging dependency.
-- Async protocol driver (optional): enable the `async` feature to compile `io::process_lines_async` (pulls in `futures`). Off by default so the crate pulls in no async runtime dependency; the async tests use `tokio` as a dev-dependency.
+- Async protocol driver (optional): enable the `async` feature to compile `io::process_lines_async` (pulls in `futures`, with its default features disabled so only the core `Stream`/`StreamExt` pieces are built — no executor, macros, or io). Off by default so the crate pulls in no async runtime dependency; the async tests use `tokio` as a dev-dependency.
 - All tests: `cargo test --all-features` (several tests are gated behind the `log`/`async` features)
 - Single test: `cargo test <test_name>` (e.g. `cargo test transit_end_to_end`)
 - Tests in one module: `cargo test io::` or `cargo test state::`
